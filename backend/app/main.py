@@ -210,8 +210,19 @@ async def download_document(
         raise HTTPException(status_code=404, detail="Document not found")
     
     try:
+        # Use the bucket name from the document, or fall back to default
+        bucket_name = document.bucket_name or minio_client.bucket_name
+        
+        # Check if file exists in MinIO
+        if not minio_client.file_exists(document.file_path, bucket_name=bucket_name):
+            logger.error(f"File not found in MinIO: {document.file_path} in bucket {bucket_name} for document {document_id}")
+            raise HTTPException(
+                status_code=404, 
+                detail=f"File not found in storage. Path: {document.file_path}, Bucket: {bucket_name}"
+            )
+        
         # Get file from MinIO
-        file_obj = minio_client.get_file_object(document.file_path)
+        file_obj = minio_client.get_file_object(document.file_path, bucket_name=bucket_name)
         
         # Create temporary file
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=Path(document.original_filename).suffix)
@@ -226,9 +237,11 @@ async def download_document(
             filename=document.original_filename,
             media_type=document.content_type
         )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error downloading document: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error downloading document {document_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error downloading document: {str(e)}")
 
 
 @app.get("/api/documents/{document_id}/preview")
@@ -243,14 +256,29 @@ async def preview_document(
         raise HTTPException(status_code=404, detail="Document not found")
     
     try:
+        # Use the bucket name from the document, or fall back to default
+        bucket_name = document.bucket_name or minio_client.bucket_name
+        
+        # Check if file exists in MinIO
+        if not minio_client.file_exists(document.file_path, bucket_name=bucket_name):
+            logger.error(f"File not found in MinIO: {document.file_path} in bucket {bucket_name} for document {document_id}")
+            raise HTTPException(
+                status_code=404, 
+                detail=f"File not found in storage. Path: {document.file_path}, Bucket: {bucket_name}"
+            )
+        
         url = minio_client.get_presigned_url(
             document.file_path,
-            expires_seconds=expires_seconds
+            expires_seconds=expires_seconds,
+            bucket_name=bucket_name
         )
+        logger.info(f"Generated preview URL for document {document_id}: {document.file_path} in bucket {bucket_name}")
         return {"url": url, "expires_in": expires_seconds}
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error generating preview URL: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error generating preview URL for document {document_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error generating preview URL: {str(e)}")
 
 
 @app.post("/api/documents/search", response_model=List[schemas.DocumentResponse])
@@ -298,8 +326,11 @@ async def delete_document(
         raise HTTPException(status_code=404, detail="Document not found")
     
     try:
+        # Use the bucket name from the document, or fall back to default
+        bucket_name = document.bucket_name or minio_client.bucket_name
+        
         # Delete from MinIO
-        minio_client.delete_file(document.file_path)
+        minio_client.delete_file(document.file_path, bucket_name=bucket_name)
         
         # Delete from database
         crud.delete_document(db=db, document_id=document_id)
@@ -336,6 +367,40 @@ async def get_stats(db: Session = Depends(get_db)):
         "processed_documents": processed_count,
         "documents_with_text": documents_with_text
     }
+
+
+@app.get("/api/documents/{document_id}/verify")
+async def verify_document(
+    document_id: int,
+    db: Session = Depends(get_db)
+):
+    """Verify if document file exists in MinIO storage"""
+    document = crud.get_document(db=db, document_id=document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    
+    try:
+        # Use the bucket name from the document, or fall back to default
+        bucket_name = document.bucket_name or minio_client.bucket_name
+        
+        # Check if file exists
+        exists = minio_client.file_exists(document.file_path, bucket_name=bucket_name)
+        
+        # List files in MinIO to see what's actually there
+        all_files = minio_client.list_files(prefix="documents/", bucket_name=bucket_name)
+        
+        return {
+            "document_id": document_id,
+            "file_path_in_db": document.file_path,
+            "bucket_name_in_db": document.bucket_name,
+            "bucket_name_used": bucket_name,
+            "file_exists_in_minio": exists,
+            "total_files_in_bucket": len(all_files),
+            "sample_files": all_files[:10] if all_files else []
+        }
+    except Exception as e:
+        logger.error(f"Error verifying document {document_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/documents/{document_id}/debug")
@@ -387,8 +452,11 @@ async def reprocess_document(
         raise HTTPException(status_code=404, detail="Document not found")
     
     try:
+        # Use the bucket name from the document, or fall back to default
+        bucket_name = document.bucket_name or minio_client.bucket_name
+        
         # Download file from MinIO
-        file_obj = minio_client.get_file_object(document.file_path)
+        file_obj = minio_client.get_file_object(document.file_path, bucket_name=bucket_name)
         
         # Save to temp location
         file_extension = Path(document.original_filename).suffix

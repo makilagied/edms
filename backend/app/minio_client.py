@@ -68,38 +68,42 @@ class MinIOClient:
             logger.error(f"Error downloading file: {e}")
             raise
     
-    def get_file_object(self, object_name: str):
+    def get_file_object(self, object_name: str, bucket_name: str = None):
         """Get a file object from MinIO"""
         try:
-            response = self.client.get_object(self.bucket_name, object_name)
+            bucket = bucket_name or self.bucket_name
+            response = self.client.get_object(bucket, object_name)
             return response
         except S3Error as e:
             logger.error(f"Error getting file object: {e}")
             raise
     
-    def delete_file(self, object_name: str):
+    def delete_file(self, object_name: str, bucket_name: str = None):
         """Delete a file from MinIO"""
         try:
-            self.client.remove_object(self.bucket_name, object_name)
-            logger.info(f"Deleted {object_name} from bucket {self.bucket_name}")
+            bucket = bucket_name or self.bucket_name
+            self.client.remove_object(bucket, object_name)
+            logger.info(f"Deleted {object_name} from bucket {bucket}")
             return True
         except S3Error as e:
             logger.error(f"Error deleting file: {e}")
             raise
     
-    def file_exists(self, object_name: str) -> bool:
+    def file_exists(self, object_name: str, bucket_name: str = None) -> bool:
         """Check if a file exists in MinIO"""
         try:
-            self.client.stat_object(self.bucket_name, object_name)
+            bucket = bucket_name or self.bucket_name
+            self.client.stat_object(bucket, object_name)
             return True
         except S3Error:
             return False
     
-    def list_files(self, prefix: str = ""):
+    def list_files(self, prefix: str = "", bucket_name: str = None):
         """List files in the bucket"""
         try:
+            bucket = bucket_name or self.bucket_name
             objects = self.client.list_objects(
-                self.bucket_name,
+                bucket,
                 prefix=prefix,
                 recursive=True
             )
@@ -122,12 +126,13 @@ class MinIOClient:
             logger.error(f"Error getting file info: {e}")
             raise
     
-    def get_presigned_url(self, object_name: str, expires_seconds: int = 3600):
+    def get_presigned_url(self, object_name: str, expires_seconds: int = 3600, bucket_name: str = None):
         """Generate a presigned URL for temporary access"""
         try:
             from datetime import timedelta
+            bucket = bucket_name or self.bucket_name
             url = self.client.presigned_get_object(
-                self.bucket_name,
+                bucket,
                 object_name,
                 expires=timedelta(seconds=expires_seconds)
             )

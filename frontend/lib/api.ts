@@ -114,7 +114,16 @@ export const documentAPI = {
   async downloadDocument(id: number): Promise<Blob> {
     const response = await api.get(`/api/documents/${id}/download`, {
       responseType: 'blob',
+      headers: {
+        'Accept': '*/*',
+      },
     });
+    
+    // Check if response is actually a blob
+    if (!(response.data instanceof Blob)) {
+      throw new Error('Invalid response type: expected Blob');
+    }
+    
     return response.data;
   },
 
